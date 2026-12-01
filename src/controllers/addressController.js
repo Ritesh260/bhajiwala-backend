@@ -3,9 +3,33 @@ const Address = require("../models/Address");
 
 const allowedTypes = ["Home", "Work", "Other"];
 
+const validateCoordinates = (latitude, longitude) => {
+  if (latitude === null || longitude === null) return true;
+
+  if (
+    latitude === undefined ||
+    longitude === undefined ||
+    latitude === "" ||
+    longitude === ""
+  ) {
+    return false;
+  }
+
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+};
+
 // ==========================================
 // GET ALL ADDRESSES
-// GET /api/user/addresses
 // ==========================================
 
 exports.getAddresses = async (req, res) => {
@@ -35,7 +59,6 @@ exports.getAddresses = async (req, res) => {
 
 // ==========================================
 // ADD NEW ADDRESS
-// POST /api/user/addresses
 // ==========================================
 
 exports.addAddress = async (req, res) => {
@@ -50,6 +73,8 @@ exports.addAddress = async (req, res) => {
       city,
       state,
       pincode,
+      latitude,
+      longitude,
       isDefault,
     } = req.body;
 
@@ -89,11 +114,21 @@ exports.addAddress = async (req, res) => {
       });
     }
 
+    if (
+      !validateCoordinates(latitude, longitude) ||
+      ((latitude === null || latitude === undefined) !==
+        (longitude === null || longitude === undefined))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide valid latitude and longitude together",
+      });
+    }
+
     const addressCount = await Address.countDocuments({
       user: req.user.id,
     });
 
-    // First address automatically becomes default
     const shouldBeDefault = addressCount === 0 || isDefault === true;
 
     if (shouldBeDefault) {
@@ -114,6 +149,14 @@ exports.addAddress = async (req, res) => {
       city: city.trim(),
       state: state.trim(),
       pincode: String(pincode).trim(),
+      latitude:
+        latitude === null || latitude === undefined
+          ? null
+          : Number(latitude),
+      longitude:
+        longitude === null || longitude === undefined
+          ? null
+          : Number(longitude),
       isDefault: shouldBeDefault,
     });
 
@@ -134,7 +177,6 @@ exports.addAddress = async (req, res) => {
 
 // ==========================================
 // UPDATE ADDRESS
-// PUT /api/user/addresses/:id
 // ==========================================
 
 exports.updateAddress = async (req, res) => {
@@ -149,6 +191,8 @@ exports.updateAddress = async (req, res) => {
       city,
       state,
       pincode,
+      latitude,
+      longitude,
       isDefault,
     } = req.body;
 
@@ -165,13 +209,13 @@ exports.updateAddress = async (req, res) => {
     }
 
     if (
-      fullName !== undefined && !fullName.trim() ||
-      phone !== undefined && !phone.trim() ||
-      houseNo !== undefined && !houseNo.trim() ||
-      area !== undefined && !area.trim() ||
-      city !== undefined && !city.trim() ||
-      state !== undefined && !state.trim() ||
-      pincode !== undefined && !String(pincode).trim()
+      (fullName !== undefined && !fullName.trim()) ||
+      (phone !== undefined && !phone.trim()) ||
+      (houseNo !== undefined && !houseNo.trim()) ||
+      (area !== undefined && !area.trim()) ||
+      (city !== undefined && !city.trim()) ||
+      (state !== undefined && !state.trim()) ||
+      (pincode !== undefined && !String(pincode).trim())
     ) {
       return res.status(400).json({
         success: false,
@@ -207,6 +251,27 @@ exports.updateAddress = async (req, res) => {
         success: false,
         message: "Invalid address type",
       });
+    }
+
+    const coordinatesProvided =
+      latitude !== undefined || longitude !== undefined;
+
+    if (coordinatesProvided) {
+      if (
+        latitude === undefined ||
+        longitude === undefined ||
+        !validateCoordinates(latitude, longitude) ||
+        latitude === null ||
+        longitude === null
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide valid latitude and longitude together",
+        });
+      }
+
+      address.latitude = Number(latitude);
+      address.longitude = Number(longitude);
     }
 
     if (fullName !== undefined) address.fullName = fullName.trim();
@@ -247,7 +312,6 @@ exports.updateAddress = async (req, res) => {
 
 // ==========================================
 // DELETE ADDRESS
-// DELETE /api/user/addresses/:id
 // ==========================================
 
 exports.deleteAddress = async (req, res) => {
@@ -268,7 +332,6 @@ exports.deleteAddress = async (req, res) => {
 
     await address.deleteOne();
 
-    // If default address was deleted, choose another one
     if (wasDefault) {
       const nextAddress = await Address.findOne({
         user: req.user.id,
@@ -296,7 +359,6 @@ exports.deleteAddress = async (req, res) => {
 
 // ==========================================
 // SET DEFAULT ADDRESS
-// PATCH /api/user/addresses/:id/default
 // ==========================================
 
 exports.setDefaultAddress = async (req, res) => {

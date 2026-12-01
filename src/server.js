@@ -1,3 +1,4 @@
+
 const dns = require("dns");
 
 dns.setServers([
@@ -6,14 +7,25 @@ dns.setServers([
 ]);
 
 const dotenv = require("dotenv");
-
-// Load environment variables FIRST
 dotenv.config();
 
 const express = require("express");
 const cors = require("cors");
+const http = require("http");
+const mongoose = require("mongoose");
+const { Server } = require("socket.io");
 
 const connectDB = require("./config/db");
+const Order = require("./models/Order");
+const socketAuth = require("./middleware/socketAuth");
+
+const {
+  recoverDeliveryDispatches,
+} = require("./utils/deliveryDispatch");
+
+// ==========================================
+// ROUTES
+// ==========================================
 
 const authRoutes = require("./routes/authRoutes");
 const cartRoutes = require("./routes/cartRoutes");
@@ -32,24 +44,104 @@ const checkoutRoutes = require("./routes/checkoutRoutes");
 const orderRoutes = require("./routes/orderRoutes");
 const deliveryPartnerRoutes = require("./routes/deliveryPartnerRoutes");
 const adminDeliveryPartnerRoutes = require("./routes/adminDeliveryPartnerRoutes");
+
+// ==========================================
+// APP
+// ==========================================
+
 const app = express();
-
-
-// ==========================================
-// DATABASE
-// ==========================================
-
-connectDB();
-
+const server = http.createServer(app);
 
 // ==========================================
 // MIDDLEWARE
 // ==========================================
 
 app.use(cors());
-
 app.use(express.json());
 
+// ==========================================
+// SOCKET.IO
+// ==========================================
+
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"],
+  },
+});
+
+// Make Socket.IO available inside controllers
+app.set("io", io);
+
+// ==========================================
+// SOCKET AUTHENTICATION
+// ==========================================
+
+io.use(socketAuth);
+
+// ==========================================
+// SOCKET CONNECTION
+// ==========================================
+
+io.on("connection", (socket) => {
+  const { id, role } = socket.user;
+
+  console.log(`${role} connected:`, id);
+
+  // CUSTOMER ORDER TRACKING ROOM
+  socket.on("order:join", async (orderId, callback) => {
+    try {
+      if (role !== "customer") {
+        return callback?.({
+          success: false,
+          message: "Only customers can join tracking rooms",
+        });
+      }
+
+      if (!mongoose.Types.ObjectId.isValid(orderId)) {
+        return callback?.({
+          success: false,
+          message: "Invalid order ID",
+        });
+      }
+
+      const order = await Order.findOne({
+        _id: orderId,
+        user: id,
+      }).select("_id");
+
+      if (!order) {
+        return callback?.({
+          success: false,
+          message: "Order not found or access denied",
+        });
+      }
+
+      socket.join(`order:${order._id}`);
+
+      console.log(
+        `Customer ${id} joined order room ${order._id}`
+      );
+
+      callback?.({
+        success: true,
+        message: "Order tracking connected",
+      });
+    } catch (error) {
+      console.error("Order Join Error:", error);
+
+      callback?.({
+        success: false,
+        message: "Unable to join order tracking",
+      });
+    }
+  });
+
+  // DISCONNECT
+  socket.on("disconnect", () => {
+    console.log(`${role} disconnected:`, id);
+  });
+});
 
 // ==========================================
 // ROUTES
@@ -57,22 +149,29 @@ app.use(express.json());
 
 app.use("/api/auth", authRoutes);
 app.use("/api/user/auth", require("./routes/authUserRoutes"));
+
 app.use("/api/categories", categoryRoutes);
 app.use("/api/products", productRoutes);
+
 app.use("/api/offers/combos", comboRoutes);
 app.use("/api/offers/seasonal", seasonalOfferRoutes);
 app.use("/api/offers", offerRoutes);
+
 app.use("/api/coupons", couponRoutes);
+
 app.use("/api/user/cart", cartRoutes);
 app.use("/api/user/wishlist", wishlistRoutes);
 
 app.use("/api/user/profile", userProfileRoutes);
 app.use("/api/user/addresses", addressRoutes);
+
 app.use("/api/delivery-settings", deliverySettingsRoutes);
 app.use("/api/user/checkout", checkoutRoutes);
 app.use("/api/user/orders", orderRoutes);
+
 app.use("/api/delivery-partners", deliveryPartnerRoutes);
 app.use("/api/admin/delivery-partners", adminDeliveryPartnerRoutes);
+
 // ==========================================
 // HOME
 // ==========================================
@@ -81,16 +180,54 @@ app.get("/", (req, res) => {
   res.json({
     success: true,
     message: "BhajiWala Backend API is running",
+    socket: "Connected",
   });
 });
 
-
 // ==========================================
-// SERVER
+// ERROR HANDLER
 // ==========================================
 
-const PORT = process.env.PORT || 5000;
+app.use((err, req, res, next) => {
+  console.error("Backend Error:", err);
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.message || "Internal Server Error",
+  });
 });
+
+// ==========================================
+// DATABASE + DISPATCH RECOVERY
+// ==========================================
+
+const startServer = async () => {
+  try {
+    await connectDB();
+
+    console.log("MongoDB connection ready");
+
+    // Recover pending delivery dispatches after restart
+    await recoverDeliveryDispatches(io);
+
+    console.log("Delivery dispatch recovery completed");
+
+    // Start server only after database and recovery
+    const PORT = process.env.PORT || 5000;
+
+    server.listen(PORT, () => {
+      console.log(
+        `BhajiWala Backend running on port ${PORT}`
+      );
+
+      console.log(
+        "Socket.IO server initialized successfully"
+      );
+    });
+  } catch (error) {
+    console.error("Server Initialization Error:", error);
+    process.exit(1);
+  }
+};
+
+startServer();

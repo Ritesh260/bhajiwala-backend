@@ -64,6 +64,17 @@ const addressSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Customer's actual GPS coordinates
+    latitude: {
+      type: Number,
+      default: null,
+    },
+
+    longitude: {
+      type: Number,
+      default: null,
+    },
+
     isDefault: {
       type: Boolean,
       default: false,

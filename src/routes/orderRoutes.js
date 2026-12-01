@@ -16,6 +16,12 @@ const {
   updatePaymentStatus,
 } = require("../controllers/orderController");
 
+// Live tracking controller
+const {
+  assignDeliveryPartner,
+  getCustomerOrderTracking,
+} = require("../controllers/deliveryTrackingController");
+
 // ==========================================
 // ADMIN ROUTES
 // ==========================================
@@ -40,6 +46,13 @@ router.patch(
   updatePaymentStatus
 );
 
+// Assign delivery partner to an order
+router.patch(
+  "/admin/:id/assign-partner",
+  protectAdmin,
+  assignDeliveryPartner
+);
+
 // ==========================================
 // CUSTOMER ROUTES
 // ==========================================
@@ -49,6 +62,12 @@ router.use(protectUser);
 router.post("/place", placeOrder);
 
 router.get("/my", getMyOrders);
+
+// Customer live tracking
+router.get(
+  "/:id/tracking",
+  getCustomerOrderTracking
+);
 
 router.get("/:id", getMyOrderById);
 

@@ -6,10 +6,15 @@ const Order = require("../models/Order");
 const Cart = require("../models/Cart");
 const Product = require("../models/Products");
 const Coupon = require("../models/Coupon");
+const DeliveryPartner = require("../models/DeliveryPartner");
 
 const {
   calculateCheckout,
 } = require("../utils/checkoutHelpers");
+
+const {
+  startDeliveryDispatch,
+} = require("../utils/deliveryDispatch");
 
 const ORDER_STATUSES = [
   "Pending",
@@ -64,8 +69,7 @@ exports.placeOrder = async (req, res) => {
         couponCode,
       });
 
-      // Deduct stock atomically.
-      // Multiple cart lines for the same product are aggregated.
+      // Deduct stock atomically
       for (const [productId, requiredStock] of checkout.stockUsage) {
         const updatedProduct = await Product.findOneAndUpdate(
           {
@@ -89,7 +93,7 @@ exports.placeOrder = async (req, res) => {
         }
       }
 
-      // Atomically reserve coupon usage within this transaction.
+      // Reserve coupon usage
       if (checkout.coupon) {
         const couponFilter = {
           _id: checkout.coupon._id,
@@ -167,6 +171,17 @@ exports.placeOrder = async (req, res) => {
           city: address.city,
           state: address.state,
           pincode: address.pincode,
+
+          // Customer GPS coordinates
+          latitude:
+            address.latitude ??
+            address.location?.latitude ??
+            null,
+
+          longitude:
+            address.longitude ??
+            address.location?.longitude ??
+            null,
         },
 
         coupon: checkout.coupon
@@ -206,11 +221,47 @@ exports.placeOrder = async (req, res) => {
       createdOrder = orders[0];
     });
 
-    // Clear cart only after successful transaction commit.
+    // ======================================
+    // TRANSACTION COMMITTED SUCCESSFULLY
+    // ======================================
+
+    // Clear cart only after successful transaction
     await Cart.findOneAndUpdate(
       { user: userId },
       { $set: { items: [] } }
     );
+
+    // ======================================
+    // START AUTOMATIC DELIVERY DISPATCH
+    // ======================================
+
+    try {
+      const io = req.app.get("io");
+
+      if (io) {
+        startDeliveryDispatch(createdOrder._id, io).catch(
+          (dispatchError) => {
+            console.error(
+              "Automatic Dispatch Error:",
+              dispatchError
+            );
+          }
+        );
+      } else {
+        console.error(
+          "Socket.IO instance not found. Automatic dispatch could not start."
+        );
+      }
+    } catch (dispatchError) {
+      console.error(
+        "Dispatch Initialization Error:",
+        dispatchError
+      );
+    }
+
+    // ======================================
+    // SEND ORDER SUCCESS RESPONSE
+    // ======================================
 
     return res.status(201).json({
       success: true,
@@ -333,7 +384,7 @@ exports.cancelMyOrder = async (req, res) => {
         );
       }
 
-      // Restore stock for each item.
+      // Restore product stock
       for (const item of order.items) {
         const restoredProduct = await Product.findByIdAndUpdate(
           item.product,
@@ -360,6 +411,29 @@ exports.cancelMyOrder = async (req, res) => {
         note: "Order cancelled by customer",
         updatedBy: req.user.id,
       });
+
+      // Cancel any pending dispatch offer
+      if (order.dispatch) {
+        order.dispatch.status = "Cancelled";
+        order.dispatch.currentPartnerId = null;
+        order.dispatch.offerExpiresAt = null;
+      }
+
+      // Release delivery partner if already assigned
+      if (order.deliveryPartner?.partnerId) {
+        await DeliveryPartner.updateOne(
+          {
+            _id: order.deliveryPartner.partnerId,
+            activeOrder: order._id,
+          },
+          {
+            $set: {
+              activeOrder: null,
+            },
+          },
+          { session }
+        );
+      }
 
       await order.save({ session });
 
@@ -417,6 +491,7 @@ exports.getAllOrders = async (req, res) => {
     }
 
     const currentPage = Math.max(1, Number(page) || 1);
+
     const pageSize = Math.min(
       100,
       Math.max(1, Number(limit) || 20)
@@ -608,7 +683,7 @@ exports.updatePaymentStatus = async (req, res) => {
       order,
     });
   } catch (error) {
-    console.error("Update Payment Status Error:", error);
+    console.error("Update Order Payment Error:", error);
 
     return res.status(500).json({
       success: false,

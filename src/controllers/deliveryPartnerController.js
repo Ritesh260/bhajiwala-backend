@@ -521,3 +521,61 @@ exports.getPartnerDashboard = async (req, res) => {
     },
   });
 };
+
+// ============================================
+// UPDATE DELIVERY PARTNER AVAILABILITY
+// ============================================
+exports.updatePartnerAvailability = async (req, res) => {
+  try {
+    const { isOnline } = req.body;
+
+    // Validate availability value
+    if (typeof isOnline !== "boolean") {
+      return res.status(400).json({
+        success: false,
+        message: "isOnline must be true or false",
+      });
+    }
+
+    const partner = await DeliveryPartner.findById(
+      req.deliveryPartner._id
+    );
+
+    if (!partner) {
+      return res.status(404).json({
+        success: false,
+        message: "Delivery partner not found",
+      });
+    }
+
+    // Do not allow going offline during active delivery
+    if (isOnline === false && partner.activeOrder) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "You cannot go offline while an order is active",
+      });
+    }
+
+    partner.isOnline = isOnline;
+    await partner.save();
+
+    return res.status(200).json({
+      success: true,
+      message: isOnline
+        ? "You are now online and available for orders"
+        : "You are now offline",
+      data: {
+        isOnline: partner.isOnline,
+      },
+    });
+  } catch (error) {
+    console.error("Update Partner Availability Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update availability",
+    });
+  }
+};
+

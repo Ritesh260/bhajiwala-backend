@@ -181,9 +181,53 @@ const deliveryPartnerSchema = new mongoose.Schema(
       default: true,
     },
 
+    // Online / Offline Status
     isOnline: {
       type: Boolean,
       default: false,
+    },
+
+    // =====================================
+    // LIVE DELIVERY TRACKING
+    // =====================================
+
+    currentLocation: {
+      latitude: {
+        type: Number,
+        default: null,
+      },
+
+      longitude: {
+        type: Number,
+        default: null,
+      },
+
+      heading: {
+        type: Number,
+        default: null,
+      },
+
+      speed: {
+        type: Number,
+        default: null,
+      },
+
+      accuracy: {
+        type: Number,
+        default: null,
+      },
+
+      lastUpdated: {
+        type: Date,
+        default: null,
+      },
+    },
+
+    // Currently assigned order
+    activeOrder: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Order",
+      default: null,
     },
 
     approvedAt: {

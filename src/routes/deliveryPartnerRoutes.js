@@ -8,19 +8,35 @@ const {
   getDeliveryPartnerProfile,
   getApplicationStatus,
   getPartnerDashboard,
+  updatePartnerAvailability,
 } = require("../controllers/deliveryPartnerController");
+
+// Live tracking controller
+const {
+  getAssignedOrder,
+  acceptAssignedOrder,
+  rejectAssignedOrder,
+  updatePartnerLocation,
+  updatePartnerOrderStatus,
+} = require("../controllers/deliveryTrackingController");
 
 const {
   verifyDeliveryPartner,
   requireApprovedPartner,
 } = require("../middleware/deliveryPartnerAuth");
 
+const {
+  acceptOrderOffer,
+  rejectOrderOffer,
+} = require("../controllers/deliveryDispatchController");
 const router = express.Router();
 
-// Store uploaded files temporarily in memory
+// ============================================
+// MULTER CONFIGURATION
+// ============================================
+
 const storage = multer.memoryStorage();
 
-// Allowed file types
 const fileFilter = (req, file, cb) => {
   const imageOnlyFields = ["vehiclePhoto", "profilePhoto"];
 
@@ -52,7 +68,6 @@ const fileFilter = (req, file, cb) => {
   }
 };
 
-// Multer configuration
 const upload = multer({
   storage,
   fileFilter,
@@ -62,7 +77,6 @@ const upload = multer({
   },
 });
 
-// All registration uploads
 const registrationUpload = upload.fields([
   { name: "vehiclePhoto", maxCount: 1 },
   { name: "aadhaarDocument", maxCount: 1 },
@@ -71,6 +85,10 @@ const registrationUpload = upload.fields([
   { name: "profilePhoto", maxCount: 1 },
   { name: "bankDocument", maxCount: 1 },
 ]);
+
+// ============================================
+// PUBLIC ROUTES
+// ============================================
 
 // Register delivery partner
 router.post(
@@ -82,7 +100,11 @@ router.post(
 // Login
 router.post("/login", loginDeliveryPartner);
 
-// Logged-in partner routes
+// ============================================
+// AUTHENTICATED PARTNER ROUTES
+// ============================================
+
+// Logged-in partner profile
 router.get(
   "/me",
   verifyDeliveryPartner,
@@ -96,12 +118,87 @@ router.get(
   getApplicationStatus
 );
 
-// Dashboard requires approved account
+// ============================================
+// APPROVED PARTNER ROUTES
+// ============================================
+
+// Partner dashboard
 router.get(
   "/dashboard",
   verifyDeliveryPartner,
   requireApprovedPartner,
   getPartnerDashboard
+);
+
+
+// ============================================
+// UPDATE PARTNER AVAILABILITY
+// ============================================
+
+router.patch(
+  "/availability",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  updatePartnerAvailability
+);
+
+
+// ============================================
+// LIVE DELIVERY TRACKING ROUTES
+// ============================================
+
+// Get currently assigned order
+router.get(
+  "/assigned-order",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  getAssignedOrder
+);
+
+// Accept assigned order
+router.patch(
+  "/orders/:id/accept",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  acceptAssignedOrder
+);
+
+// Reject assigned order
+router.patch(
+  "/orders/:id/reject",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  rejectAssignedOrder
+);
+
+// Update partner's live GPS location
+router.patch(
+  "/location",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  updatePartnerLocation
+);
+
+// Update delivery order status
+router.patch(
+  "/orders/:id/status",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  updatePartnerOrderStatus
+);
+// AUTOMATIC ORDER OFFERS
+router.patch(
+  "/offers/:id/accept",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  acceptOrderOffer
+);
+
+router.patch(
+  "/offers/:id/reject",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  rejectOrderOffer
 );
 
 module.exports = router;
