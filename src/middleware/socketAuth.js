@@ -2,6 +2,7 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const DeliveryPartner = require("../models/DeliveryPartner");
+const Admin = require("../models/Admin");
 
 const socketAuth = async (socket, next) => {
   try {
@@ -43,6 +44,15 @@ const socketAuth = async (socket, next) => {
 
       socket.join(`partner:${partner._id}`);
 
+      return next();
+    }
+
+    if (decoded.role === "admin") {
+      const adminToken = jwt.verify(token, process.env.JWT_SECRET);
+      const admin = await Admin.findById(adminToken.id).select("_id role");
+      if (!admin) return next(new Error("Admin not authorized"));
+      socket.user = { id: String(admin._id), role: "admin" };
+      socket.join("admin");
       return next();
     }
 

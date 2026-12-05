@@ -47,6 +47,8 @@ const orderRoutes = require("./routes/orderRoutes");
 const deliveryPartnerRoutes = require("./routes/deliveryPartnerRoutes");
 const adminDeliveryPartnerRoutes = require("./routes/adminDeliveryPartnerRoutes");
 const adminDashboardRoutes = require("./routes/adminDashboardRoutes");
+const partnerFinanceRoutes = require("./routes/partnerFinanceRoutes");
+const adminFinanceRoutes = require("./routes/adminFinanceRoutes");
 
 // ==========================================
 // APP
@@ -177,6 +179,8 @@ app.use("/api/user/orders", orderRoutes);
 app.use("/api/delivery-partners", deliveryPartnerRoutes);
 app.use("/api/admin/delivery-partners", adminDeliveryPartnerRoutes);
 app.use("/api/admin/dashboard", adminDashboardRoutes);
+app.use("/api/delivery-partners/finance", partnerFinanceRoutes);
+app.use("/api/admin/finance", adminFinanceRoutes);
 
 // ==========================================
 // HOME

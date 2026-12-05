@@ -164,6 +164,14 @@ const deliveryPartnerSchema = new mongoose.Schema(
       required: true,
     },
 
+    bankVerificationStatus: {
+      type: String,
+      enum: ["pending", "verified", "rejected"],
+      default: "pending",
+    },
+
+    bankVerifiedAt: { type: Date, default: null },
+
     // Admin Verification
     applicationStatus: {
       type: String,

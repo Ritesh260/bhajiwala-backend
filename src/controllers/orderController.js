@@ -8,6 +8,7 @@ const Product = require("../models/Products");
 const Coupon = require("../models/Coupon");
 const DeliveryPartner = require("../models/DeliveryPartner");
 const DeliverySettings = require("../models/DeliverySettings");
+const Refund = require("../models/Refund");
 
 const {
   calculateCheckout,
@@ -372,6 +373,9 @@ exports.cancelMyOrder = async (req, res) => {
 
   try {
     let cancelledOrder;
+    const allowedReasons = ["Ordered by mistake", "Changed my mind", "Wrong address", "Taking too long", "Duplicate order", "Other"];
+    const reason = String(req.body.reason || "").trim();
+    if (!allowedReasons.includes(reason)) return res.status(400).json({ success: false, message: "Choose a valid cancellation reason" });
 
     await session.withTransaction(async () => {
       const order = await Order.findOne({
@@ -410,6 +414,7 @@ exports.cancelMyOrder = async (req, res) => {
 
       order.orderStatus = "Cancelled";
       order.cancelledAt = new Date();
+      order.cancellation = { reason, notes: String(req.body.notes || "").trim().slice(0, 500), cancelledBy: req.user.id, cancelledByRole: "customer", inventoryRestoredAt: new Date() };
 
       order.statusHistory.push({
         status: "Cancelled",
@@ -445,6 +450,10 @@ exports.cancelMyOrder = async (req, res) => {
       cancelledOrder = order;
     });
 
+    const io = req.app.get("io");
+    io?.to(`order:${cancelledOrder._id}`).emit("order:status-updated", { orderId: cancelledOrder._id, orderStatus: "Cancelled", cancellation: cancelledOrder.cancellation });
+    if (cancelledOrder.deliveryPartner?.partnerId) io?.to(`partner:${cancelledOrder.deliveryPartner.partnerId}`).emit("partner:order-cancelled", { orderId: cancelledOrder._id, orderNumber: cancelledOrder.orderNumber });
+
     return res.status(200).json({
       success: true,
       message: "Order cancelled successfully",
@@ -460,6 +469,46 @@ exports.cancelMyOrder = async (req, res) => {
   } finally {
     await session.endSession();
   }
+};
+
+// ADMIN: CANCEL AN ORDER WITH INVENTORY AND PAYMENT SAFEGUARDS
+exports.cancelOrderAsAdmin = async (req, res) => {
+  const session = await mongoose.startSession();
+  try {
+    const reason = String(req.body.reason || "").trim();
+    if (reason.length < 3 || reason.length > 300) return res.status(400).json({ success: false, message: "Cancellation reason must be 3–300 characters" });
+    let cancelledOrder;
+    await session.withTransaction(async () => {
+      const order = await Order.findById(req.params.id).session(session);
+      if (!order) throw new Error("Order not found");
+      if (["Cancelled", "Delivered"].includes(order.orderStatus)) throw new Error("Delivered or already cancelled orders cannot be cancelled");
+      const previousStatus = order.orderStatus;
+      const canRestoreInventory = ["Pending", "Confirmed", "Preparing", "Ready for Pickup"].includes(previousStatus)
+        && !order.cancellation?.inventoryRestoredAt;
+      if (canRestoreInventory) {
+        for (const item of order.items) {
+          await Product.updateOne({ _id: item.product }, { $inc: { stock: item.stockConsumption } }, { session });
+        }
+      }
+      order.orderStatus = "Cancelled";
+      order.cancelledAt = new Date();
+      order.cancellation = { reason, notes: String(req.body.notes || "").trim().slice(0, 1000), cancelledBy: req.admin._id, cancelledByRole: "admin", inventoryRestoredAt: canRestoreInventory ? new Date() : order.cancellation?.inventoryRestoredAt || null };
+      order.statusHistory.push({ status: "Cancelled", note: reason, updatedBy: req.admin._id });
+      if (order.dispatch) { order.dispatch.status = "Cancelled"; order.dispatch.currentPartnerId = null; order.dispatch.offerExpiresAt = null; }
+      if (order.deliveryPartner?.partnerId) await DeliveryPartner.updateOne({ _id: order.deliveryPartner.partnerId, activeOrder: order._id }, { $set: { activeOrder: null } }, { session });
+      if (order.paymentStatus === "Paid") {
+        await Refund.findOneAndUpdate({ order: order._id }, { $setOnInsert: { order: order._id, orderNumber: order.orderNumber, customer: order.user, requestedBy: req.admin._id, reason: `Admin cancellation: ${reason}`, amount: order.totalAmount, history: [{ status: "Requested", note: "Refund review required after admin cancellation", updatedBy: req.admin._id }] } }, { upsert: true, new: true, session });
+      }
+      await order.save({ session });
+      cancelledOrder = order;
+    });
+    const io = req.app.get("io");
+    io?.to(`order:${cancelledOrder._id}`).emit("order:status-updated", { orderId: cancelledOrder._id, orderStatus: "Cancelled", cancellation: cancelledOrder.cancellation });
+    if (cancelledOrder.deliveryPartner?.partnerId) io?.to(`partner:${cancelledOrder.deliveryPartner.partnerId}`).emit("partner:order-cancelled", { orderId: cancelledOrder._id, orderNumber: cancelledOrder.orderNumber });
+    return res.json({ success: true, message: "Order cancelled", order: cancelledOrder });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message || "Unable to cancel order" });
+  } finally { await session.endSession(); }
 };
 
 // ==========================================
@@ -603,6 +652,10 @@ exports.updateOrderStatus = async (req, res) => {
       });
     }
 
+    if (orderStatus === "Delivered") {
+      return res.status(400).json({ success: false, message: "Delivery partners must confirm delivery and COD cash collection" });
+    }
+
     order.orderStatus = orderStatus;
 
     if (orderStatus === "Delivered") {
@@ -669,6 +722,10 @@ exports.updatePaymentStatus = async (req, res) => {
         success: false,
         message: "Cancelled order cannot receive payment",
       });
+    }
+
+    if (paymentStatus === "Paid" && order.orderStatus !== "Delivered") {
+      return res.status(400).json({ success: false, message: "COD can only be confirmed as paid with delivery confirmation" });
     }
 
     if (paymentStatus === "Paid" && order.paymentStatus === "Paid") {

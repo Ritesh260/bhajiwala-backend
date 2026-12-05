@@ -1,0 +1,21 @@
+const express = require("express");
+const protectAdmin = require("../middleware/authMiddleware");
+const controller = require("../controllers/partnerFinanceController");
+
+const router = express.Router();
+router.use(protectAdmin);
+router.get("/overview", controller.getAdminFinancialOverview);
+router.get("/earning-configuration", controller.getAdminEarningConfiguration);
+router.put("/earning-configuration", controller.updateAdminEarningConfiguration);
+router.get("/earnings", controller.getAdminPartnerEarnings);
+router.get("/payouts", controller.getAdminPayouts);
+router.get("/bank-accounts", controller.getAdminPartnerBankAccounts);
+router.patch("/partners/:partnerId/bank-verification", controller.updatePartnerBankVerification);
+router.patch("/payouts/:id", controller.updateAdminPayout);
+router.get("/cod-settlements", controller.getAdminCODSettlements);
+router.post("/cod-settlements/remit", controller.recordCODRemittance);
+router.get("/delivery-issues", controller.getAdminDeliveryIssues);
+router.patch("/delivery-issues/:orderId/:issueId", controller.resolveDeliveryIssue);
+router.get("/refunds", controller.getAdminRefunds);
+router.patch("/refunds/:id", controller.updateAdminRefund);
+module.exports = router;

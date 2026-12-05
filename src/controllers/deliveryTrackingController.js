@@ -3,6 +3,9 @@ const mongoose = require("mongoose");
 
 const Order = require("../models/Order");
 const DeliveryPartner = require("../models/DeliveryPartner");
+const CODSettlement = require("../models/CODSettlement");
+const { createPartnerEarning } = require("../utils/partnerFinance");
+const Refund = require("../models/Refund");
 
 const FINAL_STATUSES = ["Delivered", "Cancelled"];
 
@@ -31,6 +34,7 @@ const emitOrderUpdate = (req, order, eventName) => {
       currency: order.paymentDetails?.currency || "INR",
       paidAt: order.paymentDetails?.paidAt || null,
     },
+    cancellation: order.cancellation,
 
     deliveredAt: order.deliveredAt,
 
@@ -557,6 +561,22 @@ exports.updatePartnerOrderStatus = async (req, res) => {
       });
     }
 
+    if (order.orderStatus === "Delivered" && status === "Delivered") {
+      const earning = await createPartnerEarning(order, partnerId);
+      if (order.paymentMethod === "COD" && order.paymentStatus === "Paid") {
+        try {
+          await CODSettlement.findOneAndUpdate(
+            { order: order._id },
+            { $setOnInsert: { order: order._id, orderNumber: order.orderNumber, deliveryPartner: partnerId, cashCollected: order.totalAmount, partnerEarning: earning.netEarning, amountToRemit: Math.max(0, order.totalAmount - earning.netEarning) } },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+          );
+        } catch (settlementError) {
+          if (settlementError.code !== 11000) throw settlementError;
+        }
+      }
+      return res.json({ success: true, message: "Delivery and financial records already completed", order, earning });
+    }
+
     const allowedTransitions = {
       Confirmed: ["Preparing"],
       Preparing: ["Ready for Pickup"],
@@ -663,8 +683,25 @@ exports.updatePartnerOrderStatus = async (req, res) => {
 
     await order.save();
 
+    let earning = null;
+    if (status === "Delivered") {
+      earning = await createPartnerEarning(order, partnerId);
+      if (order.paymentMethod === "COD") {
+        try {
+          await CODSettlement.findOneAndUpdate(
+            { order: order._id },
+            { $setOnInsert: { order: order._id, orderNumber: order.orderNumber, deliveryPartner: partnerId, cashCollected: order.totalAmount, partnerEarning: earning.netEarning, amountToRemit: Math.max(0, order.totalAmount - earning.netEarning) } },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+          );
+        } catch (settlementError) {
+          if (settlementError.code !== 11000) throw settlementError;
+        }
+      }
+    }
+
     // Notify customer through Socket.IO
     emitOrderUpdate(req, order, "order:status-updated");
+    if (earning) req.app.get("io")?.to(`partner:${partnerId}`).emit("partner:earning-credited", { orderId: order._id, orderNumber: order.orderNumber, amount: earning.netEarning });
 
     return res.status(200).json({
       success: true,
@@ -673,6 +710,7 @@ exports.updatePartnerOrderStatus = async (req, res) => {
           ? "Order delivered and payment status updated successfully"
           : "Order status updated successfully",
       order,
+      earning,
     });
   } catch (error) {
     console.error("Update Partner Order Status Error:", error);
@@ -695,7 +733,7 @@ exports.getCustomerOrderTracking = async (req, res) => {
   _id: req.params.id,
   user: req.user.id,
 }).select(
-  "orderNumber orderStatus statusHistory deliveryAddress deliveryPartner items totalAmount paymentMethod paymentStatus paymentDetails createdAt deliveredAt"
+  "orderNumber orderStatus statusHistory deliveryAddress deliveryPartner items totalAmount paymentMethod paymentStatus paymentDetails createdAt deliveredAt cancelledAt cancellation"
 );
 
     if (!order) {
@@ -705,9 +743,10 @@ exports.getCustomerOrderTracking = async (req, res) => {
       });
     }
 
+    const refund = await Refund.findOne({ order: order._id }).select("status amount reason gatewayReference updatedAt").lean();
     return res.status(200).json({
       success: true,
-      order,
+      order: { ...order.toObject(), refund: refund || null },
     });
   } catch (error) {
     console.error("Get Customer Order Tracking Error:", error);

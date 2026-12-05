@@ -596,12 +596,28 @@ const orderSchema = new mongoose.Schema(
       default: null,
     },
 
+    cancellation: {
+      reason: { type: String, default: "" },
+      notes: { type: String, default: "" },
+      cancelledBy: { type: mongoose.Schema.Types.ObjectId, default: null },
+      cancelledByRole: { type: String, enum: ["customer", "admin", null], default: null },
+      inventoryRestoredAt: { type: Date, default: null },
+    },
+
+    deliveryIssueReports: [{
+      partner: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryPartner" },
+      issue: { type: String, enum: ["Customer unavailable", "Wrong address", "Vehicle issue", "Unable to deliver", "Other"] },
+      details: { type: String, default: "" },
+      status: { type: String, enum: ["Open", "Reviewed", "Resolved"], default: "Open" },
+      createdAt: { type: Date, default: Date.now },
+    }],
+
     deliveredAt: {
       type: Date,
       default: null,
     },
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 
 // ============================================

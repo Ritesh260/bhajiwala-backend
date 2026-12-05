@@ -3,6 +3,8 @@ const Product = require("../models/Products");
 const Category = require("../models/Category");
 const User = require("../models/User");
 const StoreSettings = require("../models/StoreSettings");
+const PartnerPayout = require("../models/PartnerPayout");
+const Refund = require("../models/Refund");
 
 const startOfDay = (date) => {
   const value = new Date(date);
@@ -219,11 +221,13 @@ const getAdminDashboardSummary = async (req, res) => {
       }
     }
 
-    const [newProducts, newestCustomers, pendingOrders] = await Promise.all([
+    const [newProducts, newestCustomers, pendingOrders, pendingPayouts, pendingRefunds] = await Promise.all([
       Product.find().select("name createdAt").sort({ createdAt: -1 }).limit(5).lean(),
       User.find({ role: "customer", isActive: true }).select("name createdAt").sort({ createdAt: -1 }).limit(5).lean(),
       Order.find({ orderStatus: { $in: ["Pending", "Confirmed"] } })
         .sort({ createdAt: -1 }).limit(4).populate("user", "name").lean(),
+      PartnerPayout.find({ status: { $in: ["Requested", "Approved", "Processing"] } }).sort({ requestedAt: -1 }).limit(4).populate("deliveryPartner", "fullName").lean(),
+      Refund.find({ status: { $in: ["Requested", "Approved", "Processing"] } }).sort({ createdAt: -1 }).limit(4).lean(),
     ]);
     for (const product of newProducts) {
       recentActivity.push({
@@ -263,6 +267,22 @@ const getAdminDashboardSummary = async (req, res) => {
         createdAt: product.updatedAt || product.createdAt,
         type: "product",
         href: "/dashboard/products",
+      })),
+      ...pendingPayouts.map((payout) => ({
+        id: "payout-" + payout._id,
+        title: "Partner payout " + String(payout.status).toLowerCase(),
+        description: (payout.deliveryPartner?.fullName || "Partner") + " · ₹" + payout.amount,
+        createdAt: payout.updatedAt || payout.createdAt,
+        type: "finance",
+        href: "/dashboard/finance",
+      })),
+      ...pendingRefunds.map((refund) => ({
+        id: "refund-" + refund._id,
+        title: "Refund " + String(refund.status).toLowerCase(),
+        description: refund.orderNumber + " · ₹" + refund.amount,
+        createdAt: refund.updatedAt || refund.createdAt,
+        type: "finance",
+        href: "/dashboard/finance",
       })),
     ].sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt));
 

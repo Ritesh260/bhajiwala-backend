@@ -14,7 +14,9 @@ const {
   getAdminOrderById,
   updateOrderStatus,
   updatePaymentStatus,
+  cancelOrderAsAdmin,
 } = require("../controllers/orderController");
+const { requestOrderRefund } = require("../controllers/partnerFinanceController");
 
 // Live tracking controller
 const {
@@ -46,6 +48,8 @@ router.patch(
   updatePaymentStatus
 );
 
+router.post("/admin/:id/cancel", protectAdmin, cancelOrderAsAdmin);
+
 // Assign delivery partner to an order
 router.patch(
   "/admin/:id/assign-partner",
@@ -72,5 +76,6 @@ router.get(
 router.get("/:id", getMyOrderById);
 
 router.post("/:id/cancel", cancelMyOrder);
+router.post("/:id/refund", requestOrderRefund);
 
 module.exports = router;
