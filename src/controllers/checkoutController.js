@@ -54,6 +54,8 @@ exports.getCheckoutSummary = async (req, res) => {
         couponDiscount: checkout.couponDiscount,
         deliveryCharge: checkout.deliveryCharge,
         totalAmount: checkout.totalAmount,
+        estimatedDeliveryMinutes: checkout.deliverySettings.estimatedDeliveryMinutes,
+        sameDayDelivery: checkout.deliverySettings.sameDayDelivery,
 
         paymentMethod: "COD",
       },

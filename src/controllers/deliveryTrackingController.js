@@ -21,6 +21,19 @@ const emitOrderUpdate = (req, order, eventName) => {
     assignmentStatus: order.deliveryPartner?.assignmentStatus,
     statusHistory: order.statusHistory,
 
+    // PAYMENT INFORMATION
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
+    paymentDetails: {
+      provider: order.paymentDetails?.provider || "",
+      transactionId: order.paymentDetails?.transactionId || "",
+      amount: order.paymentDetails?.amount || 0,
+      currency: order.paymentDetails?.currency || "INR",
+      paidAt: order.paymentDetails?.paidAt || null,
+    },
+
+    deliveredAt: order.deliveredAt,
+
     deliveryPartner: {
       partnerId: order.deliveryPartner?.partnerId,
       name: order.deliveryPartner?.name,
@@ -29,22 +42,15 @@ const emitOrderUpdate = (req, order, eventName) => {
       vehicleNumber: order.deliveryPartner?.vehicleNumber,
       profilePhoto: order.deliveryPartner?.profilePhoto,
 
-      // LIVE GPS COORDINATES
-      trackingLatitude:
-        order.deliveryPartner?.trackingLatitude,
-
-      trackingLongitude:
-        order.deliveryPartner?.trackingLongitude,
+      trackingLatitude: order.deliveryPartner?.trackingLatitude,
+      trackingLongitude: order.deliveryPartner?.trackingLongitude,
 
       heading: order.deliveryPartner?.heading,
       speed: order.deliveryPartner?.speed,
       accuracy: order.deliveryPartner?.accuracy,
 
-      locationUpdatedAt:
-        order.deliveryPartner?.locationUpdatedAt,
-
-      estimatedDelivery:
-        order.deliveryPartner?.estimatedDelivery,
+      locationUpdatedAt: order.deliveryPartner?.locationUpdatedAt,
+      estimatedDelivery: order.deliveryPartner?.estimatedDelivery,
     },
 
     updatedAt: new Date(),
@@ -528,10 +534,15 @@ exports.updatePartnerLocation = async (req, res) => {
 // PATCH /api/delivery-partners/orders/:id/status
 // ============================================
 
+// ============================================
+// PARTNER: UPDATE ORDER DELIVERY STATUS
+// PATCH /api/delivery-partners/orders/:id/status
+// ============================================
+
 exports.updatePartnerOrderStatus = async (req, res) => {
   try {
     const partnerId = getPartnerId(req);
-    const { status } = req.body;
+    const { status, cashCollected } = req.body;
 
     const order = await Order.findOne({
       _id: req.params.id,
@@ -563,13 +574,76 @@ exports.updatePartnerOrderStatus = async (req, res) => {
       });
     }
 
+    // ========================================
+    // PAYMENT CHECK BEFORE DELIVERY COMPLETION
+    // ========================================
+
+    if (status === "Delivered") {
+      // COD: Partner must explicitly confirm cash collection
+      if (order.paymentMethod === "COD") {
+        if (cashCollected !== true) {
+          return res.status(400).json({
+            success: false,
+            message: "Please confirm that cash has been collected from the customer",
+            requiresCashConfirmation: true,
+          });
+        }
+
+        if (order.paymentStatus !== "Pending") {
+          return res.status(400).json({
+            success: false,
+            message: `COD payment cannot be collected because payment status is ${order.paymentStatus}`,
+          });
+        }
+
+        order.paymentStatus = "Paid";
+
+        order.paymentDetails = {
+          ...(order.paymentDetails?.toObject?.() || order.paymentDetails || {}),
+          provider: "Cash on Delivery",
+          amount: order.totalAmount,
+          currency: "INR",
+          paidAt: new Date(),
+          failureReason: "",
+        };
+
+        order.paymentHistory.push({
+          paymentMethod: "COD",
+          paymentStatus: "Paid",
+          amount: order.totalAmount,
+          note: "Cash collected and confirmed by delivery partner",
+          updatedBy: partnerId,
+          updatedAt: new Date(),
+        });
+      }
+
+      // Online: Payment must already be verified by the payment gateway
+      if (order.paymentMethod === "Online" && order.paymentStatus !== "Paid") {
+        return res.status(400).json({
+          success: false,
+          message: "Online payment is not verified yet. Order cannot be marked as delivered.",
+        });
+      }
+    }
+
+    // ========================================
+    // UPDATE ORDER STATUS
+    // ========================================
+
     order.orderStatus = status;
 
     order.statusHistory.push({
       status,
-      note: "Status updated by delivery partner",
+      note:
+        status === "Delivered"
+          ? "Order delivered successfully"
+          : "Status updated by delivery partner",
       updatedBy: partnerId,
     });
+
+    // ========================================
+    // DELIVERY COMPLETED
+    // ========================================
 
     if (status === "Delivered") {
       order.deliveredAt = new Date();
@@ -589,14 +663,17 @@ exports.updatePartnerOrderStatus = async (req, res) => {
 
     await order.save();
 
-// Notify customer about order status
-emitOrderUpdate(req, order, "order:status-updated");
+    // Notify customer through Socket.IO
+    emitOrderUpdate(req, order, "order:status-updated");
 
-return res.status(200).json({
-  success: true,
-  message: "Order status updated successfully",
-  order,
-});
+    return res.status(200).json({
+      success: true,
+      message:
+        status === "Delivered"
+          ? "Order delivered and payment status updated successfully"
+          : "Order status updated successfully",
+      order,
+    });
   } catch (error) {
     console.error("Update Partner Order Status Error:", error);
 
@@ -614,12 +691,12 @@ return res.status(200).json({
 
 exports.getCustomerOrderTracking = async (req, res) => {
   try {
-    const order = await Order.findOne({
-      _id: req.params.id,
-      user: req.user.id,
-    }).select(
-      "orderNumber orderStatus statusHistory deliveryAddress deliveryPartner items totalAmount createdAt deliveredAt"
-    );
+   const order = await Order.findOne({
+  _id: req.params.id,
+  user: req.user.id,
+}).select(
+  "orderNumber orderStatus statusHistory deliveryAddress deliveryPartner items totalAmount paymentMethod paymentStatus paymentDetails createdAt deliveredAt"
+);
 
     if (!order) {
       return res.status(404).json({

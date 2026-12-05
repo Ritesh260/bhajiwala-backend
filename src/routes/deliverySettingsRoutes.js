@@ -1,18 +1,11 @@
-
 const express = require("express");
-const router = express.Router();
-
 const protectAdmin = require("../middleware/authMiddleware");
-
 const {
   getDeliverySettings,
   updateDeliverySettings,
 } = require("../controllers/deliverySettingsController");
 
-// Admin only
-router.use(protectAdmin);
-
+const router = express.Router();
 router.get("/", getDeliverySettings);
-router.put("/", updateDeliverySettings);
-
+router.put("/", protectAdmin, updateDeliverySettings);
 module.exports = router;

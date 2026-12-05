@@ -31,6 +31,10 @@ const adminSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    profileImagePublicId: {
+      type: String,
+      default: "",
+    },
 
     role: {
       type: String,

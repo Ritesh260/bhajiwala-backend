@@ -262,6 +262,10 @@ const calculateCheckout = async ({
     });
   }
 
+  if (!settings.cashOnDelivery) {
+    throw new Error("Cash on delivery is currently unavailable");
+  }
+
   let deliveryCharge = Number(settings.deliveryCharge);
 
   if (
@@ -293,6 +297,7 @@ const calculateCheckout = async ({
     couponDiscount,
     deliveryCharge,
     totalAmount,
+    deliverySettings: settings,
   };
 };
 

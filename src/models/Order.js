@@ -87,7 +87,6 @@ const addressSnapshotSchema = new mongoose.Schema(
     state: String,
     pincode: String,
 
-    // Customer delivery location coordinates
     latitude: {
       type: Number,
       default: null,
@@ -130,6 +129,117 @@ const statusHistorySchema = new mongoose.Schema(
   { _id: false }
 );
 
+// ============================================
+// PAYMENT HISTORY
+// ============================================
+
+const paymentHistorySchema = new mongoose.Schema(
+  {
+    paymentMethod: {
+      type: String,
+      enum: ["COD", "Online"],
+      required: true,
+    },
+
+    paymentStatus: {
+      type: String,
+      enum: ["Pending", "Paid", "Failed", "Refunded"],
+      required: true,
+    },
+
+    amount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    transactionId: {
+      type: String,
+      default: "",
+    },
+
+    note: {
+      type: String,
+      default: "",
+    },
+
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
+
+    updatedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
+// ============================================
+// PAYMENT DETAILS
+// ============================================
+
+const paymentDetailsSchema = new mongoose.Schema(
+  {
+    provider: {
+      type: String,
+      default: "",
+    },
+
+    transactionId: {
+      type: String,
+      default: "",
+    },
+
+    gatewayOrderId: {
+      type: String,
+      default: "",
+    },
+
+    gatewayPaymentId: {
+      type: String,
+      default: "",
+    },
+
+    gatewaySignature: {
+      type: String,
+      default: "",
+    },
+
+    amount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    currency: {
+      type: String,
+      default: "INR",
+    },
+
+    paidAt: {
+      type: Date,
+      default: null,
+    },
+
+    failureReason: {
+      type: String,
+      default: "",
+    },
+
+    refundId: {
+      type: String,
+      default: "",
+    },
+
+    refundedAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  { _id: false }
+);
 
 // ============================================
 // AUTOMATIC DELIVERY DISPATCH
@@ -263,7 +373,6 @@ const deliveryPartnerSchema = new mongoose.Schema(
       default: "",
     },
 
-    // Live GPS coordinates
     trackingLatitude: {
       type: Number,
       default: null,
@@ -274,37 +383,31 @@ const deliveryPartnerSchema = new mongoose.Schema(
       default: null,
     },
 
-    // GPS direction
     heading: {
       type: Number,
       default: null,
     },
 
-    // GPS speed
     speed: {
       type: Number,
       default: null,
     },
 
-    // GPS accuracy
     accuracy: {
       type: Number,
       default: null,
     },
 
-    // Last GPS update
     locationUpdatedAt: {
       type: Date,
       default: null,
     },
 
-    // Estimated delivery time
     estimatedDelivery: {
       type: Date,
       default: null,
     },
 
-    // Assignment information
     assignmentStatus: {
       type: String,
       enum: [
@@ -415,10 +518,13 @@ const orderSchema = new mongoose.Schema(
       min: 0,
     },
 
-    // COD payment
+    // ========================================
+    // PAYMENT INFORMATION
+    // ========================================
+
     paymentMethod: {
       type: String,
-      enum: ["COD"],
+      enum: ["COD", "Online"],
       default: "COD",
     },
 
@@ -428,7 +534,20 @@ const orderSchema = new mongoose.Schema(
       default: "Pending",
     },
 
-    // Order Status
+    paymentDetails: {
+      type: paymentDetailsSchema,
+      default: () => ({}),
+    },
+
+    paymentHistory: {
+      type: [paymentHistorySchema],
+      default: [],
+    },
+
+    // ========================================
+    // ORDER STATUS
+    // ========================================
+
     orderStatus: {
       type: String,
       enum: [
@@ -449,16 +568,24 @@ const orderSchema = new mongoose.Schema(
       default: [],
     },
 
-    // Delivery Partner Information
+    // ========================================
+    // DELIVERY PARTNER INFORMATION
+    // ========================================
+
     deliveryPartner: {
       type: deliveryPartnerSchema,
       default: () => ({}),
     },
-// Automatic Delivery Dispatch
-dispatch: {
-  type: dispatchSchema,
-  default: () => ({}),
-},
+
+    // ========================================
+    // AUTOMATIC DELIVERY DISPATCH
+    // ========================================
+
+    dispatch: {
+      type: dispatchSchema,
+      default: () => ({}),
+    },
+
     notes: {
       type: String,
       default: "",
@@ -485,9 +612,20 @@ orderSchema.index({ user: 1, createdAt: -1 });
 
 orderSchema.index({ orderStatus: 1, createdAt: -1 });
 
+orderSchema.index({ paymentStatus: 1, createdAt: -1 });
+
+orderSchema.index({ paymentMethod: 1 });
+
 orderSchema.index({ "deliveryPartner.partnerId": 1 });
 
 orderSchema.index({ "deliveryPartner.assignmentStatus": 1 });
+
 orderSchema.index({ "dispatch.currentPartnerId": 1 });
+
 orderSchema.index({ "dispatch.status": 1 });
+
+// ============================================
+// EXPORT MODEL
+// ============================================
+
 module.exports = mongoose.model("Order", orderSchema);

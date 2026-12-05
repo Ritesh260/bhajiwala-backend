@@ -31,6 +31,8 @@ const authRoutes = require("./routes/authRoutes");
 const cartRoutes = require("./routes/cartRoutes");
 const wishlistRoutes = require("./routes/wishlistRoutes");
 const categoryRoutes = require("./routes/categoryRoutes");
+const storeSettingsRoutes = require("./routes/storeSettingsRoutes");
+const galleryRoutes = require("./routes/galleryRoutes");
 const productRoutes = require("./routes/productRoutes");
 const offerRoutes = require("./routes/offerRoutes");
 const couponRoutes = require("./routes/couponRoutes");
@@ -44,6 +46,7 @@ const checkoutRoutes = require("./routes/checkoutRoutes");
 const orderRoutes = require("./routes/orderRoutes");
 const deliveryPartnerRoutes = require("./routes/deliveryPartnerRoutes");
 const adminDeliveryPartnerRoutes = require("./routes/adminDeliveryPartnerRoutes");
+const adminDashboardRoutes = require("./routes/adminDashboardRoutes");
 
 // ==========================================
 // APP
@@ -151,6 +154,8 @@ app.use("/api/auth", authRoutes);
 app.use("/api/user/auth", require("./routes/authUserRoutes"));
 
 app.use("/api/categories", categoryRoutes);
+app.use("/api/store-settings", storeSettingsRoutes);
+app.use("/api/gallery", galleryRoutes);
 app.use("/api/products", productRoutes);
 
 app.use("/api/offers/combos", comboRoutes);
@@ -171,6 +176,7 @@ app.use("/api/user/orders", orderRoutes);
 
 app.use("/api/delivery-partners", deliveryPartnerRoutes);
 app.use("/api/admin/delivery-partners", adminDeliveryPartnerRoutes);
+app.use("/api/admin/dashboard", adminDashboardRoutes);
 
 // ==========================================
 // HOME

@@ -7,6 +7,7 @@ const Cart = require("../models/Cart");
 const Product = require("../models/Products");
 const Coupon = require("../models/Coupon");
 const DeliveryPartner = require("../models/DeliveryPartner");
+const DeliverySettings = require("../models/DeliverySettings");
 
 const {
   calculateCheckout,
@@ -197,6 +198,7 @@ exports.placeOrder = async (req, res) => {
         couponDiscount: checkout.couponDiscount,
         deliveryCharge: checkout.deliveryCharge,
         totalAmount: checkout.totalAmount,
+        dispatch: { radiusKm: checkout.deliverySettings.deliveryRadiusKm },
 
         paymentMethod: "COD",
         paymentStatus: "Pending",
@@ -237,8 +239,9 @@ exports.placeOrder = async (req, res) => {
 
     try {
       const io = req.app.get("io");
+      const deliverySettings = checkout.deliverySettings || await DeliverySettings.findOne({ key: "default" });
 
-      if (io) {
+      if (io && deliverySettings?.autoAssignDeliveryPartner !== false) {
         startDeliveryDispatch(createdOrder._id, io).catch(
           (dispatchError) => {
             console.error(
@@ -247,10 +250,12 @@ exports.placeOrder = async (req, res) => {
             );
           }
         );
-      } else {
+      } else if (!io) {
         console.error(
           "Socket.IO instance not found. Automatic dispatch could not start."
         );
+      } else {
+        console.log("Automatic delivery partner assignment is disabled in settings.");
       }
     } catch (dispatchError) {
       console.error(
