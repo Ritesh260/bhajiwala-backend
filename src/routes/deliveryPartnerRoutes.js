@@ -4,12 +4,12 @@ const multer = require("multer");
 
 const {
   registerDeliveryPartner,
-  loginDeliveryPartner,
   getDeliveryPartnerProfile,
   getApplicationStatus,
   getPartnerDashboard,
   updatePartnerAvailability,
 } = require("../controllers/deliveryPartnerController");
+const otpAuth = require("../controllers/authOtpController");
 
 // Live tracking controller
 const {
@@ -26,6 +26,7 @@ const {
 } = require("../middleware/deliveryPartnerAuth");
 
 const {
+  getCurrentOrderOffer,
   acceptOrderOffer,
   rejectOrderOffer,
 } = require("../controllers/deliveryDispatchController");
@@ -97,8 +98,10 @@ router.post(
   registerDeliveryPartner
 );
 
-// Login
-router.post("/login", loginDeliveryPartner);
+// Email OTP login for existing delivery partner accounts
+router.post("/login/request-otp", otpAuth.requestPartnerLoginOtp);
+router.post("/login/resend-otp", otpAuth.resendPartnerLoginOtp);
+router.post("/login", otpAuth.verifyPartnerLoginOtp);
 
 // ============================================
 // AUTHENTICATED PARTNER ROUTES
@@ -187,6 +190,13 @@ router.patch(
   updatePartnerOrderStatus
 );
 // AUTOMATIC ORDER OFFERS
+router.get(
+  "/offers/current",
+  verifyDeliveryPartner,
+  requireApprovedPartner,
+  getCurrentOrderOffer
+);
+
 router.patch(
   "/offers/:id/accept",
   verifyDeliveryPartner,

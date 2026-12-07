@@ -17,6 +17,27 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Legacy SMS-verification marker; email OTP does not set this field.
+    phoneVerified: {
+      type: Boolean,
+      default: false,
+    },
+
+    emailVerified: {
+      type: Boolean,
+      default: false,
+    },
+
+    firstLoginEmailSentAt: {
+      type: Date,
+      default: null,
+    },
+
+    firstLoginEmailClaimedAt: {
+      type: Date,
+      default: null,
+    },
+
     email: {
       type: String,
       required: true,

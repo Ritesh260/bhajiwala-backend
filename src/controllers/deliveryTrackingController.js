@@ -114,7 +114,7 @@ exports.assignDeliveryPartner = async (req, res) => {
       });
     }
 
-    if (FINAL_STATUSES.includes(order.orderStatus)) {
+    if ([...FINAL_STATUSES, "Picked Up", "Out for Delivery"].includes(order.orderStatus)) {
       return res.status(400).json({
         success: false,
         message: "This order is already closed",
@@ -413,7 +413,20 @@ exports.updatePartnerLocation = async (req, res) => {
 
     const now = new Date();
 
-    const partner = await DeliveryPartner.findById(partnerId);
+    const partner = await DeliveryPartner.findOneAndUpdate(
+      { _id: partnerId },
+      {
+        $set: {
+          "currentLocation.latitude": latitudeValue,
+          "currentLocation.longitude": longitudeValue,
+          "currentLocation.heading": safeNumber(heading),
+          "currentLocation.speed": safeNumber(speed),
+          "currentLocation.accuracy": safeNumber(accuracy),
+          "currentLocation.lastUpdated": now,
+        },
+      },
+      { new: true, runValidators: true }
+    );
 
     if (!partner) {
       return res.status(404).json({
@@ -421,18 +434,6 @@ exports.updatePartnerLocation = async (req, res) => {
         message: "Partner not found",
       });
     }
-
-    // UPDATE PARTNER GPS
-    partner.currentLocation = {
-      latitude: latitudeValue,
-      longitude: longitudeValue,
-      heading: safeNumber(heading),
-      speed: safeNumber(speed),
-      accuracy: safeNumber(accuracy),
-      lastUpdated: now,
-    };
-
-    await partner.save();
 
     let updatedOrder = null;
 
@@ -522,7 +523,7 @@ exports.updatePartnerLocation = async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Update Partner Location Error:", error);
+    console.error("Update Partner Location Error:", error.message);
 
     return res.status(500).json({
       success: false,

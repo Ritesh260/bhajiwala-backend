@@ -3,7 +3,7 @@ const nodemailer = require("nodemailer");
 
 const emailTransporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST || "smtp-relay.brevo.com",
-  port: Number(process.env.SMTP_PORT || 2525),
+  port: Number(process.env.SMTP_PORT || 587),
   secure: false,
 
   auth: {

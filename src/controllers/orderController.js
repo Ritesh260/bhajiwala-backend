@@ -16,6 +16,7 @@ const {
 
 const {
   startDeliveryDispatch,
+  offerNextPartner,
 } = require("../utils/deliveryDispatch");
 
 const ORDER_STATUSES = [
@@ -63,9 +64,10 @@ exports.placeOrder = async (req, res) => {
     }
 
     let createdOrder;
+    let checkout;
 
     await session.withTransaction(async () => {
-      const checkout = await calculateCheckout({
+      checkout = await calculateCheckout({
         userId,
         addressId,
         couponCode,
@@ -143,6 +145,22 @@ exports.placeOrder = async (req, res) => {
       }
 
       const address = checkout.address;
+      const rawLatitude = address.latitude ?? address.location?.latitude;
+      const rawLongitude = address.longitude ?? address.location?.longitude;
+      const latitude = Number(rawLatitude);
+      const longitude = Number(rawLongitude);
+      if (
+        rawLatitude === null || rawLatitude === undefined || rawLatitude === '' ||
+        rawLongitude === null || rawLongitude === undefined || rawLongitude === '' ||
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        latitude < -90 || latitude > 90 ||
+        longitude < -180 || longitude > 180
+      ) {
+        throw new Error(
+          'Capture GPS location for this delivery address before placing your order.'
+        );
+      }
 
       const orderItems = checkout.items.map((item) => ({
         product: item.product._id,
@@ -175,15 +193,9 @@ exports.placeOrder = async (req, res) => {
           pincode: address.pincode,
 
           // Customer GPS coordinates
-          latitude:
-            address.latitude ??
-            address.location?.latitude ??
-            null,
+          latitude,
 
-          longitude:
-            address.longitude ??
-            address.location?.longitude ??
-            null,
+          longitude,
         },
 
         coupon: checkout.coupon
@@ -295,6 +307,67 @@ exports.placeOrder = async (req, res) => {
 };
 
 // ==========================================
+// POST /api/user/orders/admin/:id/dispatch/retry
+exports.retryOrderDispatch = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid order ID" });
+    }
+    const existingOrder = await Order.findById(id).select("orderStatus dispatch deliveryPartner deliveryAddress");
+    if (!existingOrder) return res.status(404).json({ success: false, message: "Order not found" });
+    if (existingOrder.dispatch?.status !== "Exhausted") {
+      return res.status(409).json({ success: false, message: "Only exhausted dispatches can be retried" });
+    }
+    if (["Delivered", "Cancelled", "Picked Up", "Out for Delivery"].includes(existingOrder.orderStatus)) {
+      return res.status(409).json({ success: false, message: "This order is already assigned or beyond the safe retry stage" });
+    }
+    if (existingOrder.deliveryPartner?.partnerId || !["Unassigned", "Rejected"].includes(existingOrder.deliveryPartner?.assignmentStatus || "Unassigned")) {
+      return res.status(409).json({ success: false, message: "This order already has a delivery partner assignment" });
+    }
+    const latitude = existingOrder.deliveryAddress?.latitude;
+    const longitude = existingOrder.deliveryAddress?.longitude;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      return res.status(409).json({ success: false, message: "This order has no valid customer GPS coordinates and cannot be retried automatically" });
+    }
+    const io = req.app.get("io");
+    if (!io) return res.status(503).json({ success: false, message: "Delivery dispatch is unavailable" });
+
+    const order = await Order.findOneAndUpdate(
+      {
+        _id: id,
+        "dispatch.status": "Exhausted",
+        orderStatus: { $nin: ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"] },
+        "deliveryPartner.partnerId": null,
+        "deliveryPartner.assignmentStatus": { $in: ["Unassigned", "Rejected"] },
+      },
+      {
+        $set: {
+          "dispatch.status": "Searching",
+          "dispatch.currentPartnerId": null,
+          "dispatch.offeredAt": null,
+          "dispatch.offerExpiresAt": null,
+          "dispatch.offeredPartnerIds": [],
+        },
+      },
+      { new: true }
+    );
+    if (!order) return res.status(409).json({ success: false, message: "The order changed and is no longer eligible for dispatch retry" });
+
+    await offerNextPartner(order._id, io);
+    const refreshedOrder = await Order.findById(order._id);
+    return res.status(200).json({
+      success: true,
+      message: refreshedOrder?.dispatch?.status === "Offering"
+        ? "A delivery offer was sent"
+        : "Dispatch restarted; the order remains queued until a nearby partner is available",
+      order: refreshedOrder,
+    });
+  } catch (error) {
+    console.error("Retry Order Dispatch Error:", error);
+    return res.status(500).json({ success: false, message: "Unable to retry delivery dispatch" });
+  }
+};
 // CUSTOMER: GET MY ORDERS
 // GET /api/user/orders/my
 // ==========================================
@@ -451,7 +524,9 @@ exports.cancelMyOrder = async (req, res) => {
     });
 
     const io = req.app.get("io");
-    io?.to(`order:${cancelledOrder._id}`).emit("order:status-updated", { orderId: cancelledOrder._id, orderStatus: "Cancelled", cancellation: cancelledOrder.cancellation });
+    const cancellationUpdate = { orderId: cancelledOrder._id, orderNumber: cancelledOrder.orderNumber, orderStatus: "Cancelled", cancelledAt: cancelledOrder.cancelledAt, cancellation: cancelledOrder.cancellation };
+    io?.to(`order:${cancelledOrder._id}`).emit("order:status-updated", cancellationUpdate);
+    io?.to("admin").emit("admin:order-updated", cancellationUpdate);
     if (cancelledOrder.deliveryPartner?.partnerId) io?.to(`partner:${cancelledOrder.deliveryPartner.partnerId}`).emit("partner:order-cancelled", { orderId: cancelledOrder._id, orderNumber: cancelledOrder.orderNumber });
 
     return res.status(200).json({
@@ -503,7 +578,9 @@ exports.cancelOrderAsAdmin = async (req, res) => {
       cancelledOrder = order;
     });
     const io = req.app.get("io");
-    io?.to(`order:${cancelledOrder._id}`).emit("order:status-updated", { orderId: cancelledOrder._id, orderStatus: "Cancelled", cancellation: cancelledOrder.cancellation });
+    const cancellationUpdate = { orderId: cancelledOrder._id, orderNumber: cancelledOrder.orderNumber, orderStatus: "Cancelled", cancelledAt: cancelledOrder.cancelledAt, cancellation: cancelledOrder.cancellation };
+    io?.to(`order:${cancelledOrder._id}`).emit("order:status-updated", cancellationUpdate);
+    io?.to("admin").emit("admin:order-updated", cancellationUpdate);
     if (cancelledOrder.deliveryPartner?.partnerId) io?.to(`partner:${cancelledOrder.deliveryPartner.partnerId}`).emit("partner:order-cancelled", { orderId: cancelledOrder._id, orderNumber: cancelledOrder.orderNumber });
     return res.json({ success: true, message: "Order cancelled", order: cancelledOrder });
   } catch (error) {

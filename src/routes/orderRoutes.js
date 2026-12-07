@@ -15,6 +15,7 @@ const {
   updateOrderStatus,
   updatePaymentStatus,
   cancelOrderAsAdmin,
+  retryOrderDispatch,
 } = require("../controllers/orderController");
 const { requestOrderRefund } = require("../controllers/partnerFinanceController");
 
@@ -49,6 +50,7 @@ router.patch(
 );
 
 router.post("/admin/:id/cancel", protectAdmin, cancelOrderAsAdmin);
+router.post('/admin/:id/dispatch/retry', protectAdmin, retryOrderDispatch);
 
 // Assign delivery partner to an order
 router.patch(

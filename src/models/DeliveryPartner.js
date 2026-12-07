@@ -35,6 +35,17 @@ const deliveryPartnerSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Legacy SMS-verification marker; email OTP does not set this field.
+    mobileVerified: {
+      type: Boolean,
+      default: false,
+    },
+
+    emailVerified: {
+      type: Boolean,
+      default: false,
+    },
+
     email: {
       type: String,
       required: true,

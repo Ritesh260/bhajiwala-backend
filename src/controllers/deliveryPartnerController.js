@@ -1,8 +1,10 @@
 
 const jwt = require("jsonwebtoken");
 const DeliveryPartner = require("../models/DeliveryPartner");
+const Order = require("../models/Order");
 const uploadToCloudinary = require("../utils/uploadToCloudinary");
 const sendEmail = require("../utils/sendEmail");
+const { offerNextPartner } = require("../utils/deliveryDispatch");
 
 // Existing Email Templates
 const registrationEmail = require("../templates/emails/registrationEmail");
@@ -559,6 +561,22 @@ exports.updatePartnerAvailability = async (req, res) => {
 
     partner.isOnline = isOnline;
     await partner.save();
+
+    // A partner's first GPS fix is saved before they switch online. Retry
+    // queued orders here so that this sequence can dispatch immediately.
+    if (isOnline) {
+      const io = req.app.get("io");
+      if (io) {
+        const searchingOrders = await Order.find({
+          "dispatch.status": "Searching",
+          "deliveryAddress.latitude": { $type: "number" },
+          "deliveryAddress.longitude": { $type: "number" },
+          orderStatus: { $nin: ["Delivered", "Cancelled"] },
+        }).select("_id");
+
+        await Promise.all(searchingOrders.map((order) => offerNextPartner(order._id, io)));
+      }
+    }
 
     return res.status(200).json({
       success: true,

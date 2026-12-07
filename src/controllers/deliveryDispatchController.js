@@ -9,6 +9,49 @@ const {
   offerTimers,
 } = require("../utils/deliveryDispatch");
 
+const getCurrentOrderOffer = async (req, res) => {
+  try {
+    const partnerId = req.deliveryPartner._id;
+    const order = await Order.findOne({
+      "dispatch.status": "Offering",
+      "dispatch.currentPartnerId": partnerId,
+      "dispatch.offerExpiresAt": { $gt: new Date() },
+      orderStatus: { $nin: ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"] },
+      "deliveryPartner.partnerId": null,
+      "deliveryPartner.assignmentStatus": { $in: ["Unassigned", "Rejected"] },
+    }).select("orderNumber items totalAmount deliveryAddress dispatch");
+
+    if (!order) return res.status(200).json({ success: true, offer: null });
+
+    const distanceKm = (() => {
+      const partnerLocation = req.deliveryPartner.currentLocation;
+      const address = order.deliveryAddress;
+      if (!partnerLocation || !address || !Number.isFinite(partnerLocation.latitude) || !Number.isFinite(partnerLocation.longitude) || !Number.isFinite(address.latitude) || !Number.isFinite(address.longitude)) return null;
+      const radians = (value) => value * Math.PI / 180;
+      const dLat = radians(address.latitude - partnerLocation.latitude);
+      const dLon = radians(address.longitude - partnerLocation.longitude);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(radians(partnerLocation.latitude)) * Math.cos(radians(address.latitude)) * Math.sin(dLon / 2) ** 2;
+      return Number((6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(2));
+    })();
+
+    return res.status(200).json({
+      success: true,
+      offer: {
+        orderId: order._id.toString(),
+        orderNumber: order.orderNumber,
+        items: order.items,
+        totalAmount: order.totalAmount,
+        deliveryAddress: order.deliveryAddress,
+        distanceKm,
+        expiresAt: order.dispatch.offerExpiresAt,
+      },
+    });
+  } catch (error) {
+    console.error("Get Current Delivery Offer Error:", error.message);
+    return res.status(500).json({ success: false, message: "Unable to fetch current delivery offer" });
+  }
+};
+
 // ==========================================
 // ACCEPT ORDER OFFER
 // ==========================================
@@ -59,6 +102,8 @@ const acceptOrderOffer = async (req, res) => {
         "dispatch.status": "Offering",
         "dispatch.currentPartnerId": partnerId,
         "dispatch.offerExpiresAt": { $gt: now },
+        orderStatus: { $nin: ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"] },
+        "deliveryPartner.partnerId": null,
         "deliveryPartner.assignmentStatus": {
           $in: ["Unassigned", "Rejected"],
         },
@@ -219,6 +264,9 @@ const rejectOrderOffer = async (req, res) => {
         "dispatch.status": "Offering",
         "dispatch.currentPartnerId": partnerId,
         "dispatch.offerExpiresAt": { $gt: now },
+        orderStatus: { $nin: ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"] },
+        "deliveryPartner.partnerId": null,
+        "deliveryPartner.assignmentStatus": { $in: ["Unassigned", "Rejected"] },
       },
       {
         $set: {
@@ -290,6 +338,7 @@ const rejectOrderOffer = async (req, res) => {
 };
 
 module.exports = {
+  getCurrentOrderOffer,
   acceptOrderOffer,
   rejectOrderOffer,
 };

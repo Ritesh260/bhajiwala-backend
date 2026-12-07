@@ -73,6 +73,9 @@ const scheduleOfferExpiry = (orderId, partnerId, expiresAt, io) => {
           "dispatch.status": "Offering",
           "dispatch.currentPartnerId": partnerId,
           "dispatch.offerExpiresAt": { $lte: currentTime },
+          orderStatus: { $nin: ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"] },
+          "deliveryPartner.partnerId": null,
+          "deliveryPartner.assignmentStatus": { $in: ["Unassigned", "Rejected"] },
         },
         {
           $set: {
@@ -123,7 +126,9 @@ const offerNextPartner = async (orderId, io) => {
 
     if (
       order.dispatch?.status !== "Searching" ||
-      ["Delivered", "Cancelled"].includes(order.orderStatus)
+      ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"].includes(order.orderStatus) ||
+      order.deliveryPartner?.partnerId ||
+      !["Unassigned", "Rejected"].includes(order.deliveryPartner?.assignmentStatus || "Unassigned")
     ) {
       return;
     }
@@ -197,23 +202,23 @@ const offerNextPartner = async (orderId, io) => {
       .sort((a, b) => a.distance - b.distance);
 
     if (!nearbyPartners.length) {
-  await Order.updateOne(
-    {
-      _id: orderId,
-      "dispatch.status": "Searching",
-    },
-    {
-      $set: {
-        "dispatch.status": "Exhausted",
-        "dispatch.currentPartnerId": null,
-        "dispatch.offerExpiresAt": null,
-      },
-    }
-  );
+      // Keep searching so the next partner GPS/availability update can retry.
+      // Marking this Exhausted here made orders disappear permanently when
+      // partners came online or shared a fresh GPS fix after checkout.
+      await Order.updateOne(
+        { _id: orderId, "dispatch.status": "Searching" },
+        {
+          $set: {
+            "dispatch.currentPartnerId": null,
+            "dispatch.offeredAt": null,
+            "dispatch.offerExpiresAt": null,
+          },
+        }
+      );
 
-  console.log(`No available delivery partner for order ${orderId}`);
-  return;
-}
+      console.log(`No nearby available delivery partner yet for order ${orderId}; it remains queued`);
+      return;
+    }
 
     const { partner, distance } = nearbyPartners[0];
 
@@ -225,6 +230,9 @@ const offerNextPartner = async (orderId, io) => {
       {
         _id: orderId,
         "dispatch.status": "Searching",
+        orderStatus: { $nin: ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"] },
+        "deliveryPartner.partnerId": null,
+        "deliveryPartner.assignmentStatus": { $in: ["Unassigned", "Rejected"] },
       },
       {
         $set: {
@@ -279,6 +287,9 @@ const startDeliveryDispatch = async (orderId, io) => {
     {
       _id: orderId,
       "dispatch.status": "NotStarted",
+      orderStatus: { $nin: ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"] },
+      "deliveryPartner.partnerId": null,
+      "deliveryPartner.assignmentStatus": { $in: ["Unassigned", "Rejected"] },
     },
     {
       $set: {
@@ -297,6 +308,9 @@ const recoverDeliveryDispatches = async (io) => {
   try {
     const pendingOrders = await Order.find({
       "dispatch.status": { $in: ["Searching", "Offering"] },
+      orderStatus: { $nin: ["Delivered", "Cancelled", "Picked Up", "Out for Delivery"] },
+      "deliveryPartner.partnerId": null,
+      "deliveryPartner.assignmentStatus": { $in: ["Unassigned", "Rejected"] },
     }).select("_id dispatch");
 
     console.log(
